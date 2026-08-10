@@ -16,6 +16,7 @@ struct t_fs {
     float* left_buffer;
     float* right_buffer;
     long out_maxsize;
+    double synth_srate;  // sample-rate the synth was created with
     void* outlet;
 };
 
@@ -45,17 +46,33 @@ typedef struct {
 void fs_dsp64(t_fs* x, t_object* dsp64, short* count, double samplerate, long maxvectorsize,
               long flags)
 {
-    fluid_settings_setnum(x->settings, "synth.sample-rate", samplerate);
+    if (x->synth == NULL) {
+        fs_error(x, "no synth: object was not initialized, dsp disabled");
+        return;
+    }
+
+    if (samplerate != x->synth_srate) {
+        fs_error(x, "synth is running at %.0f Hz but max is at %.0f Hz: "
+                    "recreate the object to match", x->synth_srate, samplerate);
+    }
 
     if (x->out_maxsize < maxvectorsize) {
+        size_t nbytes = sizeof(float) * maxvectorsize;
 
-        x->left_buffer = (float*)sysmem_resizeptrclear(x->left_buffer,
-            sizeof(float) * maxvectorsize);
-        x->right_buffer = (float*)sysmem_resizeptrclear(x->right_buffer,
-            sizeof(float) * maxvectorsize);
+        // sysmem_resizeptr* requires an existing pointer, so allocate first
+        x->left_buffer = (x->left_buffer == NULL)
+            ? (float*)sysmem_newptrclear(nbytes)
+            : (float*)sysmem_resizeptrclear(x->left_buffer, nbytes);
 
-        // memset(x->left_buffer, 0.F, sizeof(float) * maxvectorsize);
-        // memset(x->right_buffer, 0.F, sizeof(float) * maxvectorsize);
+        x->right_buffer = (x->right_buffer == NULL)
+            ? (float*)sysmem_newptrclear(nbytes)
+            : (float*)sysmem_resizeptrclear(x->right_buffer, nbytes);
+
+        if (x->left_buffer == NULL || x->right_buffer == NULL) {
+            fs_error(x, "could not allocate render buffers, dsp disabled");
+            x->out_maxsize = 0;
+            return;
+        }
 
         x->out_maxsize = maxvectorsize;
     }
@@ -71,22 +88,22 @@ void fs_perform64(t_fs* x, t_object* dsp64, double** ins, long numins, double** 
     float* left_buf = x->left_buffer;
     float* right_buf = x->right_buffer;
     int n = (int)sampleframes;
+    int err = FLUID_FAILED;
 
-    if (x->mute == 0) {
-        fluid_synth_write_float(x->synth, n, left_buf, 0, 1, right_buf, 0, 1);
+    if (x->mute == 0 && left_buf != NULL && right_buf != NULL) {
+        err = fluid_synth_write_float(x->synth, n, left_buf, 0, 1, right_buf, 0, 1);
+    }
 
-        for (int i = 0; i < n; i++) {
-            left_out[i] = left_buf[i];
-            right_out[i] = right_buf[i];
-        }
-
-        memset(left_buf, 0.F, sizeof(float) * x->out_maxsize);
-        memset(right_buf, 0.F, sizeof(float) * x->out_maxsize);
-
-    } else {
+    if (err == FLUID_FAILED) {
         for (int i = 0; i < n; i++) {
             left_out[i] = right_out[i] = 0.0;
         }
+        return;
+    }
+
+    for (int i = 0; i < n; i++) {
+        left_out[i] = left_buf[i];
+        right_out[i] = right_buf[i];
     }
 }
 
@@ -1441,6 +1458,7 @@ void* fs_new(t_symbol* s, long argc, t_atom* argv)
     x->left_buffer = NULL;
     x->right_buffer = NULL;
     x->out_maxsize = 0;
+    x->synth_srate = 0.0;
     x->reverb = 0;
     x->chorus = 0;
     x->mute = 0;
@@ -1465,7 +1483,15 @@ void* fs_new(t_symbol* s, long argc, t_atom* argv)
         fluid_settings_setint(x->settings, "synth.midi-channels", midi_channels);
         fluid_settings_setint(x->settings, "synth.polyphony", polyphony);
         fluid_settings_setnum(x->settings, "synth.gain", 0.600000);
-        fluid_settings_setnum(x->settings, "synth.sample-rate", sys_getsr());
+
+        // the synth is locked to this rate for its lifetime: since fluidsynth
+        // 2.4.4 'synth.sample-rate' is no longer a realtime setting, so it can
+        // only be set before new_fluid_synth()
+        x->synth_srate = sys_getsr();
+        if (x->synth_srate < 8000.0) // dsp is off, no rate reported yet
+            x->synth_srate = 44100.0;
+
+        fluid_settings_setnum(x->settings, "synth.sample-rate", x->synth_srate);
         fluid_settings_setstr(x->settings, "synth.default-soundfont",
                               "/usr/local/share/sounds/sf2/FluidR3_GM.sf2");
 
@@ -1492,6 +1518,10 @@ void* fs_new(t_symbol* s, long argc, t_atom* argv)
 
 void fs_free(t_fs* x)
 {
+    // remove from the dsp chain first, so the perform routine cannot run
+    // while the synth and the render buffers are being freed
+    dsp_free((t_pxobject*)x);
+
     if (x->synth != NULL) {
         delete_fluid_synth(x->synth);
     }
@@ -1502,13 +1532,15 @@ void fs_free(t_fs* x)
 
     if (x->left_buffer != NULL) {
         sysmem_freeptr(x->left_buffer);
+        x->left_buffer = NULL;
     }
 
     if (x->right_buffer != NULL) {
         sysmem_freeptr(x->right_buffer);
+        x->right_buffer = NULL;
     }
 
-    dsp_free((t_pxobject*)x);
+    x->out_maxsize = 0;
 }
 
 // clang-format off

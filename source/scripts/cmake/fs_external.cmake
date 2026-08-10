@@ -50,4 +50,6 @@ target_link_libraries(
    	$<$<BOOL:${BUILD_STATIC}>:${homebrew_prefix}/lib/libgthread-2.0.a>
    	$<$<BOOL:${BUILD_STATIC}>:${homebrew_prefix}/lib/libintl.a>
    	$<$<BOOL:${BUILD_STATIC}>:-liconv>
+   	# fluidsynth >= 2.5 has a c++ source (sfloader/fluid_dls.cpp)
+   	$<$<BOOL:${BUILD_STATIC}>:-lc++>
 )

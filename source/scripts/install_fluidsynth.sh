@@ -3,7 +3,7 @@ CWD=`pwd`
 THIRDPARTY=${CWD}/build/thirdparty
 PREFIX=${THIRDPARTY}/install
 REPO=https://github.com/FluidSynth/fluidsynth.git
-VERSION=v2.4.6
+VERSION=v2.5.7
 
 function setup() {
 	mkdir -p ${PREFIX}/include && \
@@ -39,7 +39,6 @@ function install_fluidsynth() {
 			-Denable-wasapi=OFF \
 			-Denable-waveout=OFF \
 			-Denable-winmidi=OFF \
-			-Denable-sdl2=OFF \
 			-Denable-sdl3=OFF \
 			-Denable-pulseaudio=OFF \
 			-Denable-pipewire=OFF \

@@ -29,6 +29,7 @@ typedef struct _fsm
     long out_maxsize;
     int sfont_id;
     int mute;
+    double synth_srate;  // sample-rate the synth was created with
 } t_fsm;
 
 // method prototypes
@@ -116,6 +117,7 @@ void* fsm_new(t_symbol* s, long argc, t_atom* argv)
         x->right_buffer = NULL;
         x->out_maxsize = 0;
         x->mute = 0;
+        x->synth_srate = 0.0;
         fsm_init(x);
     }
     return (x);
@@ -129,7 +131,14 @@ void fsm_init(t_fsm* x)
         return;
     }
 
-    fluid_settings_setnum(x->settings, "synth.sample-rate", sys_getsr());
+    // the synth is locked to this rate for its lifetime: since fluidsynth
+    // 2.4.4 'synth.sample-rate' is no longer a realtime setting, so it can
+    // only be set before new_fluid_synth()
+    x->synth_srate = sys_getsr();
+    if (x->synth_srate < 8000.0) // dsp is off, no rate reported yet
+        x->synth_srate = 44100.0;
+
+    fluid_settings_setnum(x->settings, "synth.sample-rate", x->synth_srate);
     fluid_settings_setint(x->settings, "synth.midi-channels", 16);
     fluid_settings_setint(x->settings, "synth.polyphony", 256);
     fluid_settings_setnum(x->settings, "synth.gain", 0.600000);
@@ -169,6 +178,10 @@ void fsm_init(t_fsm* x)
 
 void fsm_free(t_fsm* x)
 {
+    // remove from the dsp chain first, so the perform routine cannot run
+    // while the synth and the render buffers are being freed
+    dsp_free((t_pxobject*)x);
+
     if (x->cmd_handler != NULL)
         delete_fluid_cmd_handler(x->cmd_handler);
 
@@ -187,15 +200,17 @@ void fsm_free(t_fsm* x)
     if (x->settings != NULL)
         delete_fluid_settings(x->settings);
 
-    if(x->left_buffer != NULL)
+    if(x->left_buffer != NULL) {
         sysmem_freeptr(x->left_buffer);
         x->left_buffer = NULL;
-  
-    if(x->right_buffer != NULL)
+    }
+
+    if(x->right_buffer != NULL) {
         sysmem_freeptr(x->right_buffer);
         x->right_buffer = NULL;
-  
-    dsp_free((t_pxobject*)x);
+    }
+
+    x->out_maxsize = 0;
 }
 
 void fsm_assist(t_fsm* x, void* b, long m, long a, char* s)
@@ -363,22 +378,33 @@ error:
 
 void fsm_dsp64(t_fsm* x, t_object* dsp64, short* count, double samplerate, long maxvectorsize, long flags)
 {
-    fluid_settings_setnum(x->settings, "synth.sample-rate", samplerate);
+    if (x->synth == NULL) {
+        fsm_error(x, "no synth: object was not initialized, dsp disabled");
+        return;
+    }
+
+    if (samplerate != x->synth_srate) {
+        fsm_error(x, "synth is running at %.0f Hz but max is at %.0f Hz: "
+                     "recreate the object to match", x->synth_srate, samplerate);
+    }
 
     if(x->out_maxsize < maxvectorsize) {
-        fsm_post(x, "buffers allocated");
+        size_t nbytes = sizeof(float) * maxvectorsize;
 
-        // sysmem_freeptr(x->left_buffer);
-        // sysmem_freeptr(x->right_buffer);
+        // sysmem_resizeptr* requires an existing pointer, so allocate first
+        x->left_buffer = (x->left_buffer == NULL)
+            ? (float*)sysmem_newptrclear(nbytes)
+            : (float*)sysmem_resizeptrclear(x->left_buffer, nbytes);
 
-        // x->left_buffer = (float*)sysmem_newptrclear(sizeof(float) * maxvectorsize);
-        // x->right_buffer = (float*)sysmem_newptrclear(sizeof(float) * maxvectorsize);
+        x->right_buffer = (x->right_buffer == NULL)
+            ? (float*)sysmem_newptrclear(nbytes)
+            : (float*)sysmem_resizeptrclear(x->right_buffer, nbytes);
 
-        x->left_buffer = (float*)sysmem_resizeptrclear(x->left_buffer, sizeof(float) * maxvectorsize);
-        x->right_buffer = (float*)sysmem_resizeptrclear(x->right_buffer, sizeof(float) * maxvectorsize);
-
-        memset(x->left_buffer, 0.f, sizeof(float) * maxvectorsize);
-        memset(x->right_buffer, 0.f, sizeof(float) * maxvectorsize);
+        if (x->left_buffer == NULL || x->right_buffer == NULL) {
+            fsm_error(x, "could not allocate render buffers, dsp disabled");
+            x->out_maxsize = 0;
+            return;
+        }
 
         x->out_maxsize = maxvectorsize;
     }
@@ -393,21 +419,23 @@ void fsm_perform64(t_fsm* x, t_object* dsp64, double** ins, long numins, double*
     float* left_buf = x->left_buffer;
     float* right_buf = x->right_buffer;
     int n = (int)sampleframes;
-    int err = 0;
+    int err = FLUID_FAILED;
 
-    if (x->mute == 0) {
+    // never post from the audio thread: at one message per signal vector it
+    // stalls the dsp chain and floods the max window
+    if (x->mute == 0 && left_buf != NULL && right_buf != NULL) {
         err = fluid_synth_write_float(x->synth, n, left_buf, 0, 1, right_buf, 0, 1);
-        if(err == FLUID_FAILED)
-            error("Problem writing samples");
+    }
 
-        for (int i = 0; i < n; i++) {
-            left_out[i] = left_buf[i];
-            right_out[i] = right_buf[i];
-        }
-
-    } else {
+    if (err == FLUID_FAILED) {
         for (int i = 0; i < n; i++) {
             left_out[i] = right_out[i] = 0.0;
         }
+        return;
+    }
+
+    for (int i = 0; i < n; i++) {
+        left_out[i] = left_buf[i];
+        right_out[i] = right_buf[i];
     }
 }
