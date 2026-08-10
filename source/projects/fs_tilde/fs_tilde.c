@@ -41,19 +41,111 @@ typedef struct {
 } t_fs_fx_chorus;
 
 /*----------------------------------------------------------------------------*/
+// synth lifecycle
+
+// upper bound on soundfonts restored across a sample-rate change
+#define FS_MAX_RELOAD_SFONTS 32
+
+/**
+ * @brief      Create the synth at a given sample-rate.
+ *
+ *             The rate is fixed for the lifetime of the synth: since fluidsynth
+ *             2.4.4 'synth.sample-rate' is no longer a realtime setting, so it
+ *             only takes effect in new_fluid_synth().
+ */
+t_max_err fs_build_synth(t_fs* x, double samplerate)
+{
+    x->synth_srate = (samplerate >= 8000.0) ? samplerate : 44100.0;
+    fluid_settings_setnum(x->settings, "synth.sample-rate", x->synth_srate);
+
+    x->synth = new_fluid_synth(x->settings);
+
+    if (x->synth == NULL) {
+        fs_error(x, "cannot create FluidSynth core");
+        return MAX_ERR_GENERIC;
+    }
+
+    fluid_synth_reverb_on(x->synth, -1, x->reverb);
+    fluid_synth_chorus_on(x->synth, -1, x->chorus);
+
+    return MAX_ERR_NONE;
+}
+
+/**
+ * @brief      Rebuild the synth at a new sample-rate, reloading its soundfonts.
+ *
+ *             Called from the dsp chain build, so no rendering is in flight.
+ *             Soundfonts are restored in their original load order; per-channel
+ *             program selections are reset.
+ */
+void fs_rebuild_synth(t_fs* x, double samplerate)
+{
+    t_symbol* sfonts[FS_MAX_RELOAD_SFONTS];
+    int nsfonts = 0;
+
+    if (x->synth != NULL) {
+        int count = fluid_synth_sfcount(x->synth);
+
+        if (count > FS_MAX_RELOAD_SFONTS) {
+            fs_error(x, "only the %d most recent soundfonts can be reloaded",
+                     FS_MAX_RELOAD_SFONTS);
+            count = FS_MAX_RELOAD_SFONTS;
+        }
+
+        // index 0 is the most recently loaded, so walk back to restore the
+        // original load order. the names are the paths they were loaded from,
+        // and must be interned before the synth that owns them goes away
+        for (int i = count - 1; i >= 0; i--) {
+            fluid_sfont_t* sf = fluid_synth_get_sfont(x->synth, i);
+            const char* name = (sf != NULL) ? fluid_sfont_get_name(sf) : NULL;
+
+            if (name != NULL) {
+                sfonts[nsfonts++] = gensym(name);
+            }
+        }
+
+        delete_fluid_synth(x->synth);
+        x->synth = NULL;
+    }
+
+    if (fs_build_synth(x, samplerate) != MAX_ERR_NONE) {
+        return;
+    }
+
+    for (int i = 0; i < nsfonts; i++) {
+        if (fluid_synth_sfload(x->synth, sfonts[i]->s_name, 0) == FLUID_FAILED) {
+            fs_error(x, "cannot reload soundfont from file '%s'",
+                     sfonts[i]->s_name);
+        }
+    }
+
+    if (nsfonts > 0) {
+        fluid_synth_program_reset(x->synth);
+        fs_post(x, "reloaded %d soundfont(s), program changes were reset",
+                nsfonts);
+    }
+}
+
+/*----------------------------------------------------------------------------*/
 // dsp
 
 void fs_dsp64(t_fs* x, t_object* dsp64, short* count, double samplerate, long maxvectorsize,
               long flags)
 {
-    if (x->synth == NULL) {
-        fs_error(x, "no synth: object was not initialized, dsp disabled");
+    if (x->settings == NULL) {
+        fs_error(x, "object was not initialized, dsp disabled");
         return;
     }
 
+    // the synth cannot change rate in place, so rebuild it to follow max
     if (samplerate != x->synth_srate) {
-        fs_error(x, "synth is running at %.0f Hz but max is at %.0f Hz: "
-                    "recreate the object to match", x->synth_srate, samplerate);
+        fs_post(x, "sample-rate is now %.0f Hz, rebuilding synth", samplerate);
+        fs_rebuild_synth(x, samplerate);
+    }
+
+    if (x->synth == NULL) {
+        fs_error(x, "no synth, dsp disabled");
+        return;
     }
 
     if (x->out_maxsize < maxvectorsize) {
@@ -1475,32 +1567,14 @@ void* fs_new(t_symbol* s, long argc, t_atom* argv)
         argv++;
     }
 
-    if (argc > 0 && is_symbol(argv)) {
-        fs_load(x, NULL, 1, argv);
-    }
-
     if (x->settings != NULL) {
         fluid_settings_setint(x->settings, "synth.midi-channels", midi_channels);
         fluid_settings_setint(x->settings, "synth.polyphony", polyphony);
         fluid_settings_setnum(x->settings, "synth.gain", 0.600000);
-
-        // the synth is locked to this rate for its lifetime: since fluidsynth
-        // 2.4.4 'synth.sample-rate' is no longer a realtime setting, so it can
-        // only be set before new_fluid_synth()
-        x->synth_srate = sys_getsr();
-        if (x->synth_srate < 8000.0) // dsp is off, no rate reported yet
-            x->synth_srate = 44100.0;
-
-        fluid_settings_setnum(x->settings, "synth.sample-rate", x->synth_srate);
         fluid_settings_setstr(x->settings, "synth.default-soundfont",
                               "/usr/local/share/sounds/sf2/FluidR3_GM.sf2");
 
-        x->synth = new_fluid_synth(x->settings);
-
-        if (x->synth != NULL) {
-            fluid_synth_reverb_on(x->synth, -1, 0);
-            fluid_synth_chorus_on(x->synth, -1, 0);
-
+        if (fs_build_synth(x, sys_getsr()) == MAX_ERR_NONE) {
             if (argc > 0 && is_symbol(argv)) {
                 fs_load(x, NULL, argc, argv);
             }

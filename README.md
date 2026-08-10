@@ -13,26 +13,39 @@ The development journey began with an attempt to update the original `fluidmax~`
 The project contains three externals:
 
 1. `fs_tilde` -- the update
+
    - Updated version of the original Norbert Schnell `fluidmax~` external for Max 8/9.
+
    - Removed and replaced deprecated functions
+
    - Made compatible with fluidsynth 2.5.x
 
 2. `fs4m_tilde` -- the rewrite
+
    - New implementation from scratch
+
    - Based on fluidsynth 2.5.x
+
    - Aiming for maximal feature coverage
 
 3. `fsm_tilde` -- the minimal rewrite
+
    - New minimal implementation from scratch
+
    - Based on fluidsynth 2.5.x
+
    - Hooks into fluidsynth's builtin command handling infrastructure
+
    - Aiming to keep as small as possible (even as single-header lib...)
 
 ## Building and Development
 
 - Primary development platform: MacOS M1 Macbook
+
 - Build requirements:
+
   - Xcode
+
   - fluidsynth (via Homebrew)
 
 To build with shared libraries:

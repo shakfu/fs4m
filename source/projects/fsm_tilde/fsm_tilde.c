@@ -29,12 +29,16 @@ typedef struct _fsm
     long out_maxsize;
     int sfont_id;
     int mute;
-    double synth_srate;  // sample-rate the synth was created with
+    double synth_srate;    // sample-rate the synth was created with
+    t_symbol* sfont_path;  // resolved path of the loaded soundfont, or NULL
 } t_fsm;
 
 // method prototypes
 void* fsm_new(t_symbol* s, long argc, t_atom* argv);
 void fsm_init(t_fsm* x);
+t_max_err fsm_build_synth(t_fsm* x, double samplerate);
+void fsm_teardown_synth(t_fsm* x);
+void fsm_rebuild_synth(t_fsm* x, double samplerate);
 void fsm_free(t_fsm* x);
 void fsm_assist(t_fsm* x, void* b, long m, long a, char* s);
 void fsm_bang(t_fsm* x);
@@ -118,6 +122,8 @@ void* fsm_new(t_symbol* s, long argc, t_atom* argv)
         x->out_maxsize = 0;
         x->mute = 0;
         x->synth_srate = 0.0;
+        x->sfont_path = NULL;
+        x->sfont_id = FLUID_FAILED;
         fsm_init(x);
     }
     return (x);
@@ -131,49 +137,123 @@ void fsm_init(t_fsm* x)
         return;
     }
 
-    // the synth is locked to this rate for its lifetime: since fluidsynth
-    // 2.4.4 'synth.sample-rate' is no longer a realtime setting, so it can
-    // only be set before new_fluid_synth()
-    x->synth_srate = sys_getsr();
-    if (x->synth_srate < 8000.0) // dsp is off, no rate reported yet
-        x->synth_srate = 44100.0;
-
-    fluid_settings_setnum(x->settings, "synth.sample-rate", x->synth_srate);
     fluid_settings_setint(x->settings, "synth.midi-channels", 16);
     fluid_settings_setint(x->settings, "synth.polyphony", 256);
     fluid_settings_setnum(x->settings, "synth.gain", 0.600000);
 
+    if(fsm_build_synth(x, sys_getsr()) != MAX_ERR_NONE)
+        return;
+
+    fsm_post(x, "fluidsynth initialized");
+}
+
+/**
+ * @brief      Create the synth and everything hanging off it, at a given rate.
+ *
+ *             The rate is fixed for the lifetime of the synth: since fluidsynth
+ *             2.4.4 'synth.sample-rate' is no longer a realtime setting, so it
+ *             only takes effect in new_fluid_synth().
+ */
+t_max_err fsm_build_synth(t_fsm* x, double samplerate)
+{
+    x->synth_srate = (samplerate >= 8000.0) ? samplerate : 44100.0;
+    fluid_settings_setnum(x->settings, "synth.sample-rate", x->synth_srate);
+
     x->synth = new_fluid_synth(x->settings);
     if(x->synth == NULL) {
         fsm_error(x, "Failed to create the synth!");
-        return;
+        return MAX_ERR_GENERIC;
     }
 
     x->router = new_fluid_midi_router(x->settings, fluid_synth_handle_midi_event, (void *)x->synth);
     if(x->router == NULL) {
         fsm_error(x, "Creating midi router failed.");
-        return;
+        return MAX_ERR_GENERIC;
     }
 
     x->mdriver = new_fluid_midi_driver(x->settings, fluid_midi_router_handle_midi_event, (void *)x->router);
     if(x->mdriver == NULL) {
         fsm_error(x, "Creating midi driver failed.");
-        return;
+        return MAX_ERR_GENERIC;
     }
 
     x->player  = new_fluid_player(x->synth);
     if(x->player == NULL) {
         fsm_error(x, "Creating midi player failed.");
-        return;
+        return MAX_ERR_GENERIC;
     }
     fluid_player_set_playback_callback(x->player, fluid_midi_router_handle_midi_event, x->router);
 
     x->cmd_handler = new_fluid_cmd_handler2(x->settings, x->synth, x->router, x->player);
     if(x->cmd_handler == NULL) {
         fsm_error(x, "Creating cmd_handler failed.");
-        return;
+        return MAX_ERR_GENERIC;
     }
-    fsm_post(x, "fluidsynth initialized");
+
+    return MAX_ERR_NONE;
+}
+
+/**
+ * @brief      Delete the synth and everything hanging off it.
+ *
+ *             Reverse order of creation: the player and the midi driver hold
+ *             references to the synth and the router respectively, so they must
+ *             go first. The settings object is not touched.
+ */
+void fsm_teardown_synth(t_fsm* x)
+{
+    if (x->cmd_handler != NULL) {
+        delete_fluid_cmd_handler(x->cmd_handler);
+        x->cmd_handler = NULL;
+    }
+
+    if (x->player != NULL) {
+        delete_fluid_player(x->player); // stops playback if running
+        x->player = NULL;
+    }
+
+    if (x->mdriver != NULL) {
+        delete_fluid_midi_driver(x->mdriver);
+        x->mdriver = NULL;
+    }
+
+    if (x->router != NULL) {
+        delete_fluid_midi_router(x->router);
+        x->router = NULL;
+    }
+
+    if (x->synth != NULL) {
+        delete_fluid_synth(x->synth);
+        x->synth = NULL;
+    }
+}
+
+/**
+ * @brief      Rebuild the synth at a new sample-rate, reloading the soundfont.
+ *
+ *             Called from the dsp chain build, so no rendering is in flight.
+ *             Any midi file being played is stopped and per-channel program
+ *             selections are reset: only the soundfont is restored.
+ */
+void fsm_rebuild_synth(t_fsm* x, double samplerate)
+{
+    t_symbol* sfont_path = x->sfont_path;
+
+    fsm_teardown_synth(x);
+    x->sfont_id = FLUID_FAILED;
+
+    if(fsm_build_synth(x, samplerate) != MAX_ERR_NONE)
+        return;
+
+    if(sfont_path != NULL) {
+        x->sfont_id = fluid_synth_sfload(x->synth, sfont_path->s_name, 1);
+        if(x->sfont_id == FLUID_FAILED) {
+            fsm_error(x, "Reloading SoundFont '%s' failed!", sfont_path->s_name);
+        } else {
+            fsm_post(x, "reloaded %s, program changes were reset",
+                sfont_path->s_name);
+        }
+    }
 }
 
 void fsm_free(t_fsm* x)
@@ -182,23 +262,12 @@ void fsm_free(t_fsm* x)
     // while the synth and the render buffers are being freed
     dsp_free((t_pxobject*)x);
 
-    if (x->cmd_handler != NULL)
-        delete_fluid_cmd_handler(x->cmd_handler);
+    fsm_teardown_synth(x);
 
-    if (x->player != NULL)
-        delete_fluid_player(x->player);
-
-    if (x->mdriver != NULL)
-        delete_fluid_midi_driver(x->mdriver);
-
-    if (x->router != NULL)
-        delete_fluid_midi_router(x->router);
-
-    if (x->synth != NULL)
-        delete_fluid_synth(x->synth);
-
-    if (x->settings != NULL)
+    if (x->settings != NULL) {
         delete_fluid_settings(x->settings);
+        x->settings = NULL;
+    }
 
     if(x->left_buffer != NULL) {
         sysmem_freeptr(x->left_buffer);
@@ -250,12 +319,21 @@ t_symbol* fsm_locate_path_from_symbol(t_fsm* x, t_symbol* s)
 
 void fsm_load(t_fsm* x, t_symbol* sfont)
 {
+    if(x->synth == NULL) {
+        fsm_error(x, "no synth: cannot load '%s'", sfont->s_name);
+        return;
+    }
+
     t_symbol* sfont_path = fsm_locate_path_from_symbol(x, sfont);
     x->sfont_id = fluid_synth_sfload(x->synth, sfont_path->s_name, 1);
     if(x->sfont_id == FLUID_FAILED)
     {
         fsm_error(x, "Loading SoundFont '%s' failed!", sfont->s_name);
+        return;
     }
+
+    // remembered so the synth can be rebuilt at another sample-rate
+    x->sfont_path = sfont_path;
 }
 
 void fsm_play(t_fsm* x, t_symbol* midifile)
@@ -378,14 +456,20 @@ error:
 
 void fsm_dsp64(t_fsm* x, t_object* dsp64, short* count, double samplerate, long maxvectorsize, long flags)
 {
-    if (x->synth == NULL) {
-        fsm_error(x, "no synth: object was not initialized, dsp disabled");
+    if (x->settings == NULL) {
+        fsm_error(x, "object was not initialized, dsp disabled");
         return;
     }
 
+    // the synth cannot change rate in place, so rebuild it to follow max
     if (samplerate != x->synth_srate) {
-        fsm_error(x, "synth is running at %.0f Hz but max is at %.0f Hz: "
-                     "recreate the object to match", x->synth_srate, samplerate);
+        fsm_post(x, "sample-rate is now %.0f Hz, rebuilding synth", samplerate);
+        fsm_rebuild_synth(x, samplerate);
+    }
+
+    if (x->synth == NULL) {
+        fsm_error(x, "no synth, dsp disabled");
+        return;
     }
 
     if(x->out_maxsize < maxvectorsize) {
