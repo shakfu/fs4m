@@ -15,7 +15,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-08-10
+- Fixed command output capture on Windows. The temp file lived in `/tmp` and
+  needed `unistd.h`; it now lives in Max's temp folder. A failed open is
+  reported instead of passing an invalid handle to `fluid_command`, which
+  aborts under the MSVC runtime.
+
+- Fixed a buffer over-read: command output filling the whole read buffer left
+  no terminating NUL for `post()`.
+
+- Updated to fluidsynth 2.6.4.
+
+## [0.1.0]
 
 - Added a synth rebuild when max reports a different sample-rate at dsp start.
   Since fluidsynth 2.4.4 `synth.sample-rate` is no longer a realtime setting,

@@ -70,7 +70,7 @@ The Homebrew dylib targets the current macOS, so shared builds only run on that 
 
 ### Releases
 
-`.github/workflows/build.yml` builds static externals on macOS and Windows for every push and pull request. Pushing a `v*` tag also publishes `fs4m-<tag>.zip`: a Max package with both platforms' externals, the help files and `examples/`.
+`.github/workflows/build.yml` builds static externals on macOS and Windows for every push and pull request. Pushing a semver tag (`0.1.0`) publishes `fs4m-<version>.zip`: a Max package with both platforms' externals, the help files and `examples/`. The release notes are that version's section of `CHANGELOG.md`; the release fails if the section is missing or empty. A pre-release tag (`0.1.0-rc1`) publishes a pre-release with the `0.1.0` notes.
 
 The macOS externals are ad-hoc signed, not notarized. After downloading, clear the quarantine flag before loading them in Max:
 

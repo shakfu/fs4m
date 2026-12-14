@@ -15,7 +15,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-08-10
+- Changed `resample sinc` (and numeric values 6 and up) to
+  `FLUID_INTERP_MID`, an 11th-order sinc. Since fluidsynth 2.6 the previous
+  `FLUID_INTERP_7THORDER` selects a 25th-order sinc, which fluidsynth
+  documents as too slow for realtime use.
+
+- Fixed soundfont paths on Windows. Max paths were converted by prepending
+  `/Volumes/`, which only works on macOS; `path_toabsolutesystempath` now does
+  the conversion.
+
+- Updated to fluidsynth 2.6.4.
+
+## [0.1.0]
 
 - Added a synth rebuild when max reports a different sample-rate at dsp start.
   Since fluidsynth 2.4.4 `synth.sample-rate` is no longer a realtime setting,

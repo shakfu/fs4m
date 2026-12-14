@@ -3,7 +3,10 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    # semver, with an optional pre-release suffix: 0.1.0, 0.1.0-rc1
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
   pull_request:
   workflow_dispatch:
 
@@ -72,7 +75,7 @@ jobs:
           path: externals/*.mxe64
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [macos, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -90,12 +93,21 @@ jobs:
           mkdir -p "$pkg/externals"
           tar -xzf artifacts/externals-macos/externals-macos.tgz -C "$pkg"
           cp artifacts/externals-windows/*.mxe64 "$pkg/externals/"
-          cp -R help examples README.md LICENSE "$pkg/"
-          # fluidsynth~ (source/thirdparty) is not built for release
-          rm "$pkg/help/fluidsynth~.maxhelp"
+          cp -R help examples README.md CHANGELOG.md LICENSE "$pkg/"
           (cd dist && zip -qry "../fs4m-${GITHUB_REF_NAME}.zip" fs4m)
 
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "fs4m-${GITHUB_REF_NAME}.zip" --generate-notes
+        run: |
+          # notes are the CHANGELOG.md section for this version; a
+          # pre-release (0.1.0-rc1) uses its base version's section
+          awk -v h="## [${GITHUB_REF_NAME%%-*}]" \
+            'index($0, h) == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no entries for ${GITHUB_REF_NAME%%-*}"; exit 1
+          fi
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "fs4m-${GITHUB_REF_NAME}.zip" \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md "${flags[@]}"

@@ -20,6 +20,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 
 
 ## [Unreleased]
 
+- Fixed command output capture on Windows. The temp file lived in `/tmp` and
+  needed `unistd.h`; it now lives in Max's temp folder. A failed open is
+  reported instead of passing an invalid handle to `fluid_command`, which
+  aborts under the MSVC runtime.
+
+- Fixed a buffer over-read: command output filling the whole read buffer left
+  no terminating NUL for `post()`.
+
+- Updated to fluidsynth 2.6.4.
+
 ## [0.1.0]
 
 - Changed the `bang` note demo to be driven by a clock instead of a loop of `sleep` calls, which blocked the max main thread for the twelve seconds it took to play. Reseeding the random number generator on every bang, which replayed the same sequence each time, was moved to class initialization.
