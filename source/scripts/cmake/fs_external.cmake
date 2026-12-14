@@ -6,6 +6,10 @@ message(STATUS "local_prefix: ${local_prefix}")
 
 include(${CMAKE_CURRENT_LIST_DIR}/fs_fluidsynth.cmake)
 
+# max-posttarget.cmake links jitlib.lib on windows; its exported round()
+# collides with the crt's (LNK2005), and no external uses jitter
+set(Jitter_LIB "")
+
 include_directories(
 	"${MAX_SDK_INCLUDES}"
 	"${MAX_SDK_MSP_INCLUDES}"

@@ -51,6 +51,7 @@ function install_fluidsynth() {
 			-Denable-threads=OFF \
 			-Denable-openmp=OFF \
 			-DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
 			-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
 			"-DCMAKE_OSX_ARCHITECTURES=${ARCHS}" \
 			-DCMAKE_INSTALL_PREFIX=${PREFIX} \

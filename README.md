@@ -82,11 +82,11 @@ xattr -dr com.apple.quarantine fs4m
 
 Requires Visual Studio 2022 (x64), CMake, and git. The `Makefile` is macOS-only; call CMake directly.
 
-With [vcpkg](https://vcpkg.io) (the static `-md` triplet avoids shipping fluidsynth DLLs):
+With [vcpkg](https://vcpkg.io). The Max SDK compiles externals with the static CRT (`/MT`), so fluidsynth must use it too:
 
 ```sh
-vcpkg install fluidsynth:x64-windows-static-md
-cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+vcpkg install fluidsynth:x64-windows-static
+cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static
 cmake --build build --config Release
 ```
 
