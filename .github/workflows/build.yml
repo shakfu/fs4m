@@ -1,0 +1,101 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      CMAKE_OSX_ARCHITECTURES: arm64;x86_64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: build static fluidsynth
+        run: ./source/scripts/install_fluidsynth.sh
+
+      - name: build externals
+        run: |
+          cmake -B build -G Xcode -DBUILD_STATIC=ON "-DCMAKE_OSX_ARCHITECTURES=$CMAKE_OSX_ARCHITECTURES"
+          cmake --build build --config Release
+
+      - name: check binaries
+        run: |
+          for f in externals/*.mxo/Contents/MacOS/*; do
+            lipo "$f" -verify_arch arm64
+            lipo "$f" -verify_arch x86_64
+            if otool -L "$f" | grep -E '/(opt|usr/local)/'; then
+              echo "::error::$f links a non-system library"; exit 1
+            fi
+          done
+
+      # tar keeps bundle file modes, which upload-artifact drops
+      - run: tar -czf externals-macos.tgz externals
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: externals-macos
+          path: externals-macos.tgz
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: build static fluidsynth
+        run: ./source/scripts/install_fluidsynth.sh
+
+      - name: build externals
+        run: |
+          cmake -B build -A x64 -DBUILD_STATIC=ON
+          cmake --build build --config Release
+
+      - run: ls externals/*.mxe64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: externals-windows
+          path: externals/*.mxe64
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: assemble max package
+        run: |
+          pkg=dist/fs4m
+          mkdir -p "$pkg/externals"
+          tar -xzf artifacts/externals-macos/externals-macos.tgz -C "$pkg"
+          cp artifacts/externals-windows/*.mxe64 "$pkg/externals/"
+          cp -R help examples README.md LICENSE "$pkg/"
+          # fluidsynth~ (source/thirdparty) is not built for release
+          rm "$pkg/help/fluidsynth~.maxhelp"
+          (cd dist && zip -qry "../fs4m-${GITHUB_REF_NAME}.zip" fs4m)
+
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "fs4m-${GITHUB_REF_NAME}.zip" --generate-notes

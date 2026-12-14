@@ -1,6 +1,6 @@
 # Fluidsynth externals for Max/MSP
 
-This project includes a number of in-development Max/MSP externals which work with [Fluidsynth](https://www.fluidsynth.org) `2.5.x`. MacOS versions are currently only available at this stage.
+This project includes a number of in-development Max/MSP externals which work with [Fluidsynth](https://www.fluidsynth.org) `2.6.x`. Releases contain universal macOS (arm64, x86_64) and Windows x64 externals.
 
 ## Project History
 
@@ -18,13 +18,13 @@ The project contains three externals:
 
    - Removed and replaced deprecated functions
 
-   - Made compatible with fluidsynth 2.5.x
+   - Made compatible with fluidsynth 2.6.x
 
 2. `fs4m_tilde` -- the rewrite
 
    - New implementation from scratch
 
-   - Based on fluidsynth 2.5.x
+   - Based on fluidsynth 2.6.x
 
    - Aiming for maximal feature coverage
 
@@ -32,7 +32,7 @@ The project contains three externals:
 
    - New minimal implementation from scratch
 
-   - Based on fluidsynth 2.5.x
+   - Based on fluidsynth 2.6.x
 
    - Hooks into fluidsynth's builtin command handling infrastructure
 
@@ -44,9 +44,9 @@ The project contains three externals:
 
 - Build requirements:
 
-  - Xcode
+  - Xcode (macOS 12.0 minimum deployment target)
 
-  - fluidsynth (via Homebrew)
+  - fluidsynth >= 2.6 (via Homebrew), or built from source by `make static`
 
 To build with shared libraries:
 
@@ -65,3 +65,37 @@ alternatively, to build with static libraries (this will download and build flui
 ```sh
 make static
 ```
+
+The Homebrew dylib targets the current macOS, so shared builds only run on that version or newer. `make static` produces externals with no non-system dependencies.
+
+### Releases
+
+`.github/workflows/build.yml` builds static externals on macOS and Windows for every push and pull request. Pushing a `v*` tag also publishes `fs4m-<tag>.zip`: a Max package with both platforms' externals, the help files and `examples/`.
+
+The macOS externals are ad-hoc signed, not notarized. After downloading, clear the quarantine flag before loading them in Max:
+
+```sh
+xattr -dr com.apple.quarantine fs4m
+```
+
+### Windows
+
+Requires Visual Studio 2022 (x64), CMake, and git. The `Makefile` is macOS-only; call CMake directly.
+
+With [vcpkg](https://vcpkg.io) (the static `-md` triplet avoids shipping fluidsynth DLLs):
+
+```sh
+vcpkg install fluidsynth:x64-windows-static-md
+cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+cmake --build build --config Release
+```
+
+Or build fluidsynth from source, from Git Bash:
+
+```sh
+./source/scripts/install_fluidsynth.sh
+cmake -B build -A x64 -DBUILD_STATIC=ON
+cmake --build build --config Release
+```
+
+Both write `.mxe64` files to `externals/`. The `source/tests` programs are skipped on Windows.

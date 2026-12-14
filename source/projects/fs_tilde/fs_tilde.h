@@ -74,7 +74,6 @@ int is_symbol(t_atom* a);
 int get_number_as_int(t_atom* a);
 double get_number_as_float(t_atom* a);
 
-char* fs_translate_fullpath(char* maxpath, char* fullpath);
 t_symbol* fs_get_stripped_name(const char* fullpath);
 t_symbol* fs_sfont_get_name(fluid_sfont_t* sfont);
 fluid_sfont_t* fs_sfont_get_by_name(t_fs* x, t_symbol* name);

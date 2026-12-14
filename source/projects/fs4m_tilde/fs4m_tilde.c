@@ -2,8 +2,12 @@
 #include "ext_obex.h"
 #include "z_dsp.h"
 
-#include <unistd.h>
 #include <fcntl.h>
+#ifdef WIN_VERSION
+#include <io.h> // open, read, close
+#else
+#include <unistd.h>
+#endif
 
 #include <fluidsynth.h>
 
@@ -587,10 +591,21 @@ t_max_err fm_cmd(t_fm* x, t_symbol* s, long argc, t_atom* argv)
     // post("cmd: '%s' size: %d", text, strlen(text));
     post("cmd: %s", text);
 
-    char filename[MAX_FILENAME_CHARS];
-    snprintf_zero(filename, MAX_FILENAME_CHARS, "/tmp/temp.%s", x->name->s_name);
+    // max's temp folder exists on both platforms, unlike /tmp
+    char tmpdir[MAX_PATH_CHARS];
+    char filename[MAX_PATH_CHARS];
+    if (path_toabsolutesystempath(path_tempfolder(), "", tmpdir)) {
+        fm_error(x, "cannot resolve temp folder");
+        goto error;
+    }
+    snprintf_zero(filename, MAX_PATH_CHARS, "%s/temp.%s", tmpdir, x->name->s_name);
 
     int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd == -1) {
+        // msvc's crt aborts on write(-1, ...)
+        fm_error(x, "error opening file: %s", filename);
+        goto error;
+    }
     int res = fluid_command(x->cmd_handler, text, (fluid_ostream_t)fd);
     close(fd);
 
@@ -613,12 +628,11 @@ t_max_err fm_cmd(t_fm* x, t_symbol* s, long argc, t_atom* argv)
 
     char buffer[MAX_COMMAND_LEN];
     memset(buffer, 0, MAX_COMMAND_LEN);
-    size_t nbytes = sizeof(buffer);
-    ssize_t bytes_read = read(fd, buffer, nbytes);
+    // leave a terminating NUL for post()
+    int bytes_read = (int)read(fd, buffer, sizeof(buffer) - 1);
     close(fd);
 
-    // post("bytes read: %zd", bytes_read);
-    if(bytes_read)
+    if (bytes_read > 0)
         post("%s", buffer);
 
 cleanup:

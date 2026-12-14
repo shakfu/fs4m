@@ -229,24 +229,6 @@ double get_number_as_float(t_atom* a)
 /*----------------------------------------------------------------------------*/
 // load utilities
 
-char* fs_translate_fullpath(char* maxpath, char* fullpath)
-{
-    int i;
-
-    strcpy(fullpath, "/Volumes/");
-
-    for (i = 0; maxpath[i] != ':'; i++) {
-        fullpath[i + 9] = maxpath[i];
-    }
-
-    /* skip ':' */
-    i++;
-
-    strcpy(fullpath + i + 8, maxpath + i);
-
-    return fullpath;
-}
-
 t_symbol* fs_get_stripped_name(const char* fullpath)
 {
     char stripped[MAX_PATH_CHARS];
@@ -322,7 +304,6 @@ void fs_do_load(t_fs* x, t_symbol* s, short argc, t_atom* argv)
 void fs_load_with_dialog(t_fs* x, t_symbol* s, short argc, t_atom* argv)
 {
     char filename[MAX_FILENAME_CHARS];
-    char maxpath[MAX_PATH_CHARS];
     char fullpath[MAX_PATH_CHARS];
     t_fourcc type;
     short path;
@@ -333,10 +314,10 @@ void fs_load_with_dialog(t_fs* x, t_symbol* s, short argc, t_atom* argv)
         return;
     }
 
-    if (path_topotentialname(path, filename, maxpath, 0) == 0) {
+    if (path_toabsolutesystempath(path, filename, fullpath) == 0) {
         t_atom a;
 
-        atom_setsym(&a, gensym(fs_translate_fullpath(maxpath, fullpath)));
+        atom_setsym(&a, gensym(fullpath));
         fs_do_load(x, NULL, 1, &a);
     }
 }
@@ -356,19 +337,18 @@ void fs_load(t_fs* x, t_symbol* s, short argc, t_atom* argv)
             if (string[0] == '/') {
                 defer(x, (method)fs_do_load, NULL, argc, argv);
             } else {
-                char maxpath[MAX_PATH_CHARS];
                 char fullpath[MAX_PATH_CHARS];
                 short path;
                 t_fourcc type;
                 t_atom a;
 
                 if (locatefile_extended(string, &path, &type, 0, 0)
-                    || path_topotentialname(path, string, maxpath, 0) != 0) {
+                    || path_toabsolutesystempath(path, string, fullpath) != 0) {
                     fs_error(x, "cannot find file '%s'", string);
                     return;
                 }
 
-                atom_setsym(&a, gensym(fs_translate_fullpath(maxpath, fullpath)));
+                atom_setsym(&a, gensym(fullpath));
                 defer(x, (method)fs_do_load, NULL, 1, &a);
             }
         }
@@ -910,6 +890,10 @@ void fs_set_gain(t_fs* x, t_symbol* s, short argc, t_atom* argv)
     }
 }
 
+// FLUID_INTERP_7THORDER (7) is a 25th-order sinc since fluidsynth 2.6, too slow
+// for realtime; the 11th-order MID is the closest in cost to the old 7-point sinc
+#define FS_INTERP_SINC FLUID_INTERP_MID
+
 void fs_set_resampling_method(t_fs* x, t_symbol* s, short argc, t_atom* argv)
 {
     int ip = 0;
@@ -925,7 +909,7 @@ void fs_set_resampling_method(t_fs* x, t_symbol* s, short argc, t_atom* argv)
             } else if (ip < 6) {
                 fluid_synth_set_interp_method(x->synth, -1, FLUID_INTERP_4THORDER);
             } else {
-                fluid_synth_set_interp_method(x->synth, -1, FLUID_INTERP_7THORDER);
+                fluid_synth_set_interp_method(x->synth, -1, FS_INTERP_SINC);
             }
         } else if (is_symbol(argv)) {
             t_symbol* sym = atom_getsym(argv);
@@ -937,7 +921,7 @@ void fs_set_resampling_method(t_fs* x, t_symbol* s, short argc, t_atom* argv)
             } else if (sym == gensym("cubic")) {
                 fluid_synth_set_interp_method(x->synth, -1, FLUID_INTERP_4THORDER);
             } else if (sym == gensym("sinc")) {
-                fluid_synth_set_interp_method(x->synth, -1, FLUID_INTERP_7THORDER);
+                fluid_synth_set_interp_method(x->synth, -1, FS_INTERP_SINC);
             } else {
                 fs_error(x, "undefined resampling method: %s", sym->s_name);
             }

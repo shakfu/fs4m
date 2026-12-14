@@ -1,12 +1,12 @@
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum OS X deployment version" FORCE)
-
-if(BUILD_STATIC)
-	set(local_prefix ${CMAKE_BINARY_DIR}/thirdparty/install)
-endif()
+# re-force after max-pretarget.cmake set 10.11: xcode 27 needs >= 12.0, and
+# find_package try_compile checks (FindThreads) run with this value
+set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum OS X deployment version" FORCE)
 
 message(STATUS "local_prefix: ${local_prefix}")
 
-include_directories( 
+include(${CMAKE_CURRENT_LIST_DIR}/fs_fluidsynth.cmake)
+
+include_directories(
 	"${MAX_SDK_INCLUDES}"
 	"${MAX_SDK_MSP_INCLUDES}"
 	"${MAX_SDK_JIT_INCLUDES}"
@@ -19,37 +19,13 @@ file(GLOB PROJECT_SRC
 )
 
 add_library(
-	${PROJECT_NAME} 
+	${PROJECT_NAME}
 	MODULE
 	${PROJECT_SRC}
 )
 
-target_include_directories(
-	${PROJECT_NAME} 
-	PUBLIC
-	${local_prefix}/include
-	$<$<BOOL:${BUILD_STATIC}>:${homebrew_prefix}/include>
-)
-
-target_link_directories(
-	${PROJECT_NAME} 
-	PUBLIC
-	${local_prefix}/lib
-)
-
 target_link_libraries(
-	${PROJECT_NAME} 
+	${PROJECT_NAME}
 	PUBLIC
-	-lfluidsynth
-   	"$<$<BOOL:${BUILD_STATIC}>:-framework Foundation>"
-   	"$<$<BOOL:${BUILD_STATIC}>:-framework CoreFoundation>"
-   	"$<$<BOOL:${BUILD_STATIC}>:-framework CoreAudio>"
-   	"$<$<BOOL:${BUILD_STATIC}>:-framework CoreMIDI>"
-   	"$<$<BOOL:${BUILD_STATIC}>:-framework AudioUnit>"
-   	$<$<BOOL:${BUILD_STATIC}>:${homebrew_prefix}/lib/libglib-2.0.a>
-   	$<$<BOOL:${BUILD_STATIC}>:${homebrew_prefix}/lib/libgthread-2.0.a>
-   	$<$<BOOL:${BUILD_STATIC}>:${homebrew_prefix}/lib/libintl.a>
-   	$<$<BOOL:${BUILD_STATIC}>:-liconv>
-   	# fluidsynth >= 2.5 has a c++ source (sfloader/fluid_dls.cpp)
-   	$<$<BOOL:${BUILD_STATIC}>:-lc++>
+	FluidSynth::libfluidsynth
 )
